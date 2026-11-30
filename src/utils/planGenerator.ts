@@ -82,7 +82,7 @@ export function travelGear(setup: TravelSetup, packed: TravelGear[]): Gear {
 }
 
 // ── Exercise catalog ──────────────────────────────────────────────────────────
-type Pattern = 'squat' | 'hinge' | 'lunge' | 'push' | 'pull' | 'core' | 'carry' | 'power' | 'conditioning' | 'balance';
+type Pattern = 'squat' | 'hinge' | 'lunge' | 'push' | 'pull' | 'core' | 'carry' | 'power' | 'conditioning' | 'balance' | 'arms';
 type Load = 'db' | 'kb' | 'sandbag' | 'vest';
 type Role = 'heavy' | 'medium' | 'light';
 
@@ -191,6 +191,20 @@ const CATALOG: CatalogEx[] = [
   // Not "Row Sprint": that name is a fixed interval in INTERVAL_MAP.
   { name: 'Rower Sprint', pattern: 'conditioning', kind: 'time', needs: ['rower'], seconds: 45, cue: 'Legs, then body, then arms. Hard.' },
   { name: 'Bike Sprint', pattern: 'conditioning', kind: 'time', needs: ['bike'], seconds: 45, cue: 'All out. High cadence.' },
+  // v20: more core for the hybrid days' core circuit.
+  { name: 'Reverse Crunch', pattern: 'core', kind: 'sets', reps: 12, blockReps: 12, cue: 'On your back, knees bent. Curl the hips off the floor, lower slowly.' },
+  { name: 'Bicycle Crunch', pattern: 'core', kind: 'sets', reps: 20, blockReps: 20, cue: '20 total. Elbow toward the opposite knee, other leg long. Slow and controlled.' },
+  { name: 'Plank Shoulder Tap', pattern: 'core', kind: 'sets', reps: 20, blockReps: 20, cue: '20 total. High plank, feet wide. Tap each shoulder without the hips rocking.' },
+  { name: 'Weighted Dead Bug', pattern: 'core', kind: 'sets', load: ['db', 'kb'], role: 'light', reps: 10, cue: 'Hold the weight over the chest. Lower opposite leg slowly, low back stays down.' },
+  // Arms: the hybrid Chest & Arms and Back & Shoulders days.
+  { name: 'DB Biceps Curl', pattern: 'arms', kind: 'sets', load: ['db'], role: 'medium', reps: 12, cue: 'Elbows pinned to the sides. Curl up, 2 seconds down. No swinging.' },
+  { name: 'DB Hammer Curl', pattern: 'arms', kind: 'sets', load: ['db'], role: 'medium', reps: 12, cue: 'Palms facing in. Elbows still. Squeeze at the top.' },
+  { name: 'DB Overhead Triceps Extension', pattern: 'arms', kind: 'sets', load: ['db'], role: 'medium', reps: 12, cue: 'One dumbbell in both hands overhead. Lower behind the head, elbows forward. Press up.' },
+  { name: 'DB Skull Crusher', pattern: 'arms', kind: 'sets', load: ['db'], role: 'medium', reps: 12, cue: 'On a bench or the floor, dumbbells over the shoulders. Bend at the elbows only, press back up.' },
+  { name: 'DB Lateral Raise', pattern: 'arms', kind: 'sets', load: ['db'], role: 'light', reps: 12, cue: 'Slight bend in the elbows. Raise to shoulder height, lead with the elbows. Slow down.' },
+  { name: 'Band Biceps Curl', pattern: 'arms', kind: 'sets', needs: ['bands'], reps: 15, cue: 'Stand on the band. Elbows pinned, curl up, control down.' },
+  { name: 'Band Triceps Pushdown', pattern: 'arms', kind: 'sets', needs: ['bands'], reps: 15, cue: 'Band anchored high. Elbows by the ribs, push down to straight arms.' },
+  { name: 'Diamond Push-Up', pattern: 'arms', kind: 'sets', reps: 10, cue: 'Hands together under the chest. Elbows back along the ribs. Knees down if needed.' },
 ];
 
 // Cardio machines in order of preference, with their steady and interval names.
@@ -231,7 +245,9 @@ export interface PlanWeek {
 // 17: rotating mixed template (functional day, Zone 2, 4x4), fixed anchor
 // lifts with weekly accessory rotation, balance moves.
 // 19: peak week keeps core, balance and one-arm overhead moves at load-week weight.
-export const GENERATOR_VERSION = 19;
+// 20: hybrid style; warm-ups and cool-downs avoid the last few workouts' picks;
+// more core, arm and warm-up moves in the catalog.
+export const GENERATOR_VERSION = 20;
 
 export interface Plan {
   id: string;
@@ -311,7 +327,10 @@ type Focus =
   | 'bw-circuit'
   // v17 "mixed" program: two full-body strength days, a power / carry /
   // balance day, Zone 2 and 4x4 intervals.
-  | 'strength-a' | 'strength-b' | 'functional' | 'cardio-vo2';
+  | 'strength-a' | 'strength-b' | 'functional' | 'cardio-vo2'
+  // v20 "hybrid" program: warm-up, a muscle-focus block, a HIIT block, core,
+  // cool-down — three days a week, with two cardio days between.
+  | 'hybrid-legs' | 'hybrid-push' | 'hybrid-pull';
 
 const FOCUS_QUEUE: Record<WorkoutType, Focus[]> = {
   strength: ['strength-lower', 'strength-upper', 'strength-full'],
@@ -320,6 +339,7 @@ const FOCUS_QUEUE: Record<WorkoutType, Focus[]> = {
   cardio: ['cardio-steady', 'cardio-intervals'],
   bodyweight: ['bw-circuit', 'wod-amrap', 'hiit-circuit'],
   mixed: ['strength-lower', 'wod-emom', 'cardio-intervals', 'strength-upper', 'wod-amrap'],
+  hybrid: ['hybrid-legs', 'cardio-steady', 'hybrid-push', 'cardio-intervals', 'hybrid-pull'],
 };
 
 // One focus per training day: the chosen styles take turns, each cycling
@@ -348,6 +368,7 @@ const FOCUS_TYPE: Record<Focus, string> = {
   'cardio-steady': 'cardio', 'cardio-intervals': 'cardio',
   'bw-circuit': 'strength',
   'strength-a': 'strength', 'strength-b': 'strength', 'functional': 'athletic', 'cardio-vo2': 'cardio',
+  'hybrid-legs': 'athletic', 'hybrid-push': 'athletic', 'hybrid-pull': 'athletic',
 };
 
 // Mixed (the default style) gets a rotating 4-week template instead of the
@@ -367,8 +388,24 @@ function usesMixedTemplate(types: WorkoutType[]): boolean {
   return types.length === 0 || (types.length === 1 && types[0] === 'mixed');
 }
 
+// Hybrid (fat loss, conditioning and functional strength): the three hybrid
+// days keep their slots so the week has a rhythm, and every one of them gets
+// its HIIT block and core circuit. Tuesday is Zone 2 (aerobic base, easy to
+// recover from); Thursday alternates shorter intervals and 4x4. The last week
+// (deload) keeps Thursday easy too.
+const HYBRID_WEEKS: Focus[][] = [
+  ['hybrid-legs', 'cardio-steady', 'hybrid-push', 'cardio-intervals', 'hybrid-pull'],
+  ['hybrid-legs', 'cardio-steady', 'hybrid-push', 'cardio-vo2', 'hybrid-pull'],
+];
+const HYBRID_LAST: Focus[] = ['hybrid-legs', 'cardio-steady', 'hybrid-push', 'cardio-steady', 'hybrid-pull'];
+
+function usesHybridTemplate(types: WorkoutType[]): boolean {
+  return types.length === 1 && types[0] === 'hybrid';
+}
+
 // The day focuses for week `wi` (0-based) of an `n`-week plan.
 export function focusesForWeek(types: WorkoutType[], wi: number, n: number): Focus[] {
+  if (usesHybridTemplate(types)) return n > 1 && wi === n - 1 ? HYBRID_LAST : HYBRID_WEEKS[wi % 2];
   if (!usesMixedTemplate(types)) return weekFocuses(types);
   return MIXED_WEEKS[wi === n - 1 ? 3 : wi % 3];
 }
@@ -384,6 +421,9 @@ interface Ctx {
   rand: () => number;
   // Shuffled order per pattern, fixed for the whole plan so weeks line up.
   order: Map<Pattern, CatalogEx[]>;
+  // Warm-up drills and stretches of the last few workouts, newest last, so the
+  // next one leans on different ones.
+  recent: string[][];
 }
 
 function loadAvailable(ex: CatalogEx, g: Gear): Load | null {
@@ -410,9 +450,9 @@ function shuffled<T>(xs: T[], rand: () => number): T[] {
 
 // Loaded and gear-specific moves first (they're why you own the gear), then
 // bodyweight; impact moves last for 60+. Ties are shuffled per plan.
-function buildOrder(ctx: Omit<Ctx, 'order'>): Map<Pattern, CatalogEx[]> {
+function buildOrder(ctx: Omit<Ctx, 'order' | 'recent'>): Map<Pattern, CatalogEx[]> {
   const order = new Map<Pattern, CatalogEx[]>();
-  const c = { ...ctx, order } as Ctx;
+  const c = { ...ctx, order, recent: [] } as Ctx;
   const score = (ex: CatalogEx) => (ex.load ? 0 : ex.needs?.length ? 1 : 2) + (ctx.lowImpact && ex.impact ? 10 : 0);
   for (const pattern of new Set(CATALOG.map(e => e.pattern))) {
     const options = shuffled(CATALOG.filter(e => e.pattern === pattern && fits(e, c)), ctx.rand);
@@ -533,6 +573,7 @@ const PATTERN_REGIONS: Record<Pattern, Region[]> = {
   power: ['hamstrings', 'glutes', 'hips', 'shoulders'],
   conditioning: ['calves', 'hips', 'quads', 'shoulders'],
   balance: ['hips', 'glutes', 'calves'],
+  arms: ['arms', 'shoulders'],
 };
 
 const CARDIO_REGIONS: Record<string, Region[]> = {
@@ -563,6 +604,14 @@ const WARMUP_DRILLS: MobilityEx[] = [
   { name: 'Wall Slides', regions: ['shoulders', 'upperback'], seconds: 45, cue: 'Back and arms flat on a wall. Slide the arms up and down without losing contact.' },
   { name: 'Band Dislocates', regions: ['shoulders', 'chest', 'upperback'], seconds: 45, needs: ['bands'], cue: 'Wide grip, arms straight. Take the band over the head and behind, then back. Slow.' },
   { name: 'Scap Pull-Up', regions: ['lats', 'upperback'], seconds: 45, needs: ['pullup'], cue: 'Hang with straight arms. Pull the shoulders down and back, hold, release.' },
+  // v20: a wider pool so back-to-back warm-ups don't repeat.
+  { name: 'Quadruped T-Spine Rotation', regions: ['upperback', 'spine', 'shoulders'], seconds: 45, cue: 'On all fours, hand behind the head. Elbow to the opposite wrist, then rotate open. Switch halfway.' },
+  { name: 'Bear Crawl Shoulder Tap', regions: ['shoulders', 'chest', 'quads'], seconds: 45, cue: 'Knees an inch off the floor. Tap opposite shoulder, keep the hips still.' },
+  { name: 'Leg Cradle Walk', regions: ['glutes', 'hips'], seconds: 45, cue: 'Step, pull the shin up toward the chest, stand tall. Alternate legs.' },
+  { name: 'Prisoner Squat', regions: ['quads', 'glutes', 'upperback'], seconds: 45, cue: 'Hands behind the head, elbows wide. Slow squat, chest up.' },
+  { name: 'Lateral Band Walk', regions: ['glutes', 'hips'], seconds: 45, needs: ['bands'], cue: 'Band above the knees, half squat. Step sideways, toes forward. Switch direction halfway.' },
+  { name: 'Jumping Jacks', regions: ['calves', 'shoulders'], seconds: 45, cue: 'Light on the toes. Step them out if you want it quieter.' },
+  { name: 'Torso Twist + Reach', regions: ['spine', 'shoulders', 'lats'], seconds: 45, cue: 'Feet wide. Rotate side to side, reach up and over. Easy rhythm.' },
 ];
 
 // Static holds, in the order they run (standing → kneeling → lying down).
@@ -608,13 +657,20 @@ const mobilityCost = (m: MobilityEx) => m.seconds * (m.sides ? 2 : 1);
 
 // Greedy cover: each pick favours regions the day worked hardest, then those
 // regions count for less so the next pick covers something else.
+// `recent` holds the picks of the last few workouts (newest last): a drill used
+// in the previous workout scores about half, one used three workouts ago
+// barely less than fresh, so neighbouring days don't open the same way.
+const RECENT_WORKOUTS = 3;
+const recentPenalty = (name: string, recent: string[][]) =>
+  recent.reduce((f, names, i) => names.includes(name) ? f * (0.35 + 0.65 * (recent.length - 1 - i) / RECENT_WORKOUTS) : f, 1);
+
 function pickMobility(
   list: MobilityEx[], weights: Map<Region, number>, budgetSec: number, maxItems: number,
-  g: Gear, rand: () => number, exclude: Set<string> = new Set(),
+  g: Gear, rand: () => number, exclude: Set<string> = new Set(), recent: string[][] = [],
 ): MobilityEx[] {
   const w = new Map(weights);
   const pool = list.filter(m => !exclude.has(m.name) && (m.needs ?? []).every(n => g[n]));
-  const jitter = new Map(pool.map(m => [m.name, 0.75 + rand() * 0.5]));
+  const jitter = new Map(pool.map(m => [m.name, (0.75 + rand() * 0.5) * recentPenalty(m.name, recent)]));
   const chosen: MobilityEx[] = [];
   let left = budgetSec;
   while (chosen.length < maxItems) {
@@ -639,9 +695,9 @@ function mobilityExercises(m: MobilityEx): any[] {
   return m.sides ? [make(`${m.name} (Right)`), make(`${m.name} (Left)`)] : [make(m.name)];
 }
 
-function warmupSection(minutes: number, g: Gear, mode: CardioMode, weights: Map<Region, number>, rand: () => number) {
+function warmupSection(minutes: number, g: Gear, mode: CardioMode, weights: Map<Region, number>, rand: () => number, recent: string[][] = []) {
   const count = minutes <= 3 ? 1 : minutes <= 5 ? 2 : 3;
-  const drills = pickMobility(WARMUP_DRILLS, weights, minutes * 60 - 60, count, g, rand);
+  const drills = pickMobility(WARMUP_DRILLS, weights, minutes * 60 - 60, count, g, rand, new Set(), recent);
   const easySec = Math.max(60, minutes * 60 - drills.reduce((t, d) => t + mobilityCost(d), 0));
   return {
     name: 'Warm-Up', duration: minutes,
@@ -652,10 +708,10 @@ function warmupSection(minutes: number, g: Gear, mode: CardioMode, weights: Map<
   };
 }
 
-function cooldownSection(minutes: number, g: Gear, weights: Map<Region, number>, rand: () => number, warmup: any) {
+function cooldownSection(minutes: number, g: Gear, weights: Map<Region, number>, rand: () => number, warmup: any, recent: string[][] = []) {
   // A drill the warm-up just used (Cat-Cow) isn't repeated as a stretch.
   const used = new Set<string>(warmup.exercises.map((e: any) => String(e.name)));
-  const stretches = pickMobility(COOLDOWN_STRETCHES, weights, minutes * 60, 8, g, rand, used);
+  const stretches = pickMobility(COOLDOWN_STRETCHES, weights, minutes * 60, 8, g, rand, used, recent);
   return { name: 'Cool-Down', duration: minutes, exercises: stretches.flatMap(mobilityExercises) };
 }
 
@@ -975,8 +1031,109 @@ function cardioSections(focus: Focus, mainMin: number, mode: CardioMode, phase: 
   }];
 }
 
+// ── Hybrid day ────────────────────────────────────────────────────────────────
+// Warm-up → muscle focus → HIIT block → core → cool-down. The muscle block
+// trains one area hard (its first ANCHORS lifts fixed for the plan, the rest
+// rotating); the HIIT block is full-body and complements it, so the three days
+// together cover legs, chest and arms, and back and shoulders every week while
+// the HIIT blocks keep the heart rate up for conditioning and calorie burn.
+type HybridFocus = 'hybrid-legs' | 'hybrid-push' | 'hybrid-pull';
+const HYBRID: Record<HybridFocus, { label: string; muscle: Slot[]; hiit: Pattern[] }> = {
+  'hybrid-legs': { label: 'Legs', muscle: ['squat', 'hinge', 'lunge', 'balance'], hiit: ['power', 'conditioning', 'push'] },
+  'hybrid-push': { label: 'Chest & Arms', muscle: ['push-h', 'arms', 'arms', 'push-h'], hiit: ['power', 'conditioning', 'hinge'] },
+  'hybrid-pull': { label: 'Back & Shoulders', muscle: ['pull', 'push-v', 'arms', 'pull'], hiit: ['power', 'conditioning', 'squat'] },
+};
+const isHybrid = (f: Focus): f is HybridFocus => f in HYBRID;
+
+// The HIIT block's format rotates by week and day, so no two hybrid days in a
+// week and no day two weeks running use the same one. The legs day opens week
+// 1 with the benchmark AMRAP and repeats it as the retest in the last week.
+type HiitFormat = 'amrap' | 'emom' | 'intervals' | 'fortime';
+const HIIT_FORMATS: HiitFormat[] = ['amrap', 'emom', 'intervals', 'fortime'];
+const HYBRID_INDEX: Record<HybridFocus, number> = { 'hybrid-legs': 0, 'hybrid-push': 1, 'hybrid-pull': 2 };
+
+interface HybridMoves { muscle: CatalogEx[]; hiit: CatalogEx[]; core: CatalogEx[]; format: HiitFormat; bench: boolean }
+
+// Minutes for each part of the main block. The HIIT block's rest-after minute
+// is counted against the muscle block.
+export function hybridSplit(main: number) {
+  const core = Math.max(3, Math.min(6, Math.round(main * 0.2)));
+  const hiit = Math.max(4, Math.min(15, Math.round(main * 0.35)));
+  return { muscle: Math.max(4, main - core - hiit - 1), hiit, core };
+}
+
+function hybridMoves(ctx: Ctx, f: HybridFocus, wi: number, n: number, main: number): HybridMoves {
+  const spec = HYBRID[f];
+  const h = HYBRID_INDEX[f];
+  const split = hybridSplit(main);
+  const used = new Set<string>();
+  const count = split.muscle < 8 ? 2 : split.muscle < 14 ? 3 : 4;
+  const muscle: CatalogEx[] = [];
+  spec.muscle.slice(0, count).forEach((slot, i) => {
+    // Arm moves never take the heaviest implement (no 50 lb curls).
+    const ex = i < ANCHORS
+      ? pick(ctx, slot, used, 0, { heaviest: slot !== 'arms' })
+      : pick(ctx, slot, used, wi);
+    if (ex) muscle.push(ex);
+  });
+  const bench = f === 'hybrid-legs' && (wi === 0 || (n > 1 && wi === n - 1));
+  const format: HiitFormat = bench ? 'amrap' : HIIT_FORMATS[(wi + h + 1) % HIIT_FORMATS.length];
+  // Variant 0 is the benchmark set; other days and weeks walk through the rest.
+  const v = bench ? 0 : 1 + wi * 3 + h;
+  // Conditioning may be timed (rope, bag, sprints): far more choice than the
+  // three rep-based moves, so blocks don't all lean on mountain climbers.
+  const hiit = spec.hiit
+    .map(p => p === 'conditioning'
+      ? pick(ctx, p, used, v, { noSides: true })
+      : pick(ctx, p, used, v, { noSides: true, kind: 'sets' }) ?? pick(ctx, p, used, v, { noSides: true }))
+    .filter((e): e is CatalogEx => !!e);
+  const core: CatalogEx[] = [];
+  const coreCount = split.core >= 5 ? 3 : 2;
+  for (let i = 0; i < coreCount; i++) {
+    const ex = pick(ctx, 'core', used, wi * 3 + h + i);
+    if (ex) core.push(ex);
+  }
+  return { muscle, hiit, core, format, bench };
+}
+
+function hiitBlock(m: HybridMoves, minutes: number, phase: Phase, g: Gear, floors: boolean): any[] {
+  if (m.format === 'intervals') {
+    const s = hiitCircuit(m.hiit, phase, minutes, g);
+    return [{ ...s, name: `HIIT — ${s.name.replace('HIIT ', '')} Intervals`, restAfter: 60 }];
+  }
+  const focus: Focus = m.format === 'amrap' ? 'wod-amrap' : m.format === 'emom' ? 'wod-emom' : 'wod-fortime';
+  return wodSections(focus, m.hiit, minutes, g, phase, floors).map(s => ({ ...s, name: `HIIT — ${s.name}` }));
+}
+
+function coreSection(moves: CatalogEx[], phase: Phase, minutes: number, g: Gear) {
+  const d = DOSE[phase];
+  const perRound = moves.reduce((t, ex) => t + exSeconds(ex, 1, 15), 0) + 30;
+  const rounds = Math.max(2, Math.min(4, Math.round((minutes * 60 + 30) / perRound) - (phase === 'deload' ? 1 : 0)));
+  const exercises = moves.flatMap(ex => {
+    const weight = weightFor(ex, g, 0);
+    return toExercises(ex, {
+      sets: rounds,
+      reps: ex.kind === 'sets' ? Math.max(6, (ex.reps ?? 10) + (weight > 0 ? 0 : Math.round(d.bwRepsDelta / 2))) : undefined,
+      seconds: ex.kind === 'time' ? Math.max(20, (ex.seconds ?? 30) + (phase === 'peak' ? 10 : phase === 'deload' ? -10 : 0)) : undefined,
+      weight,
+      rest: 15,
+    });
+  });
+  return { name: 'Core', duration: minutes, circuitRounds: rounds, restBetweenRounds: 30, exercises };
+}
+
+function hybridSections(f: HybridFocus, m: HybridMoves, phase: Phase, main: number, g: Gear, floors: boolean): any[] {
+  const split = hybridSplit(main);
+  const muscle = { ...strengthSection(m.muscle, phase, g, split.muscle), name: `Muscle Focus — ${HYBRID[f].label}` };
+  return [
+    muscle,
+    ...hiitBlock(m, split.hiit, phase, g, floors),
+    ...(m.core.length ? [coreSection(m.core, phase, split.core, g)] : []),
+  ];
+}
+
 // ── Workout assembly ──────────────────────────────────────────────────────────
-interface SlotMoves { strength?: CatalogEx[]; hiit?: CatalogEx[]; wod?: CatalogEx[]; functional?: FunctionalMoves }
+interface SlotMoves { strength?: CatalogEx[]; hiit?: CatalogEx[]; wod?: CatalogEx[]; functional?: FunctionalMoves; hybrid?: HybridMoves }
 
 function titleFor(focus: Focus, sections: any[], mode: CardioMode): string {
   switch (focus) {
@@ -987,6 +1144,9 @@ function titleFor(focus: Focus, sections: any[], mode: CardioMode): string {
     case 'strength-b': return 'Full-Body Strength B';
     case 'functional': return 'Functional Power';
     case 'cardio-vo2': return `4×4 Intervals — ${mode.label}`;
+    case 'hybrid-legs': return 'Hybrid — Legs, HIIT & Core';
+    case 'hybrid-push': return 'Hybrid — Chest & Arms, HIIT & Core';
+    case 'hybrid-pull': return 'Hybrid — Back & Shoulders, HIIT & Core';
     case 'bw-circuit': return 'Bodyweight Strength Circuit';
     case 'hiit-circuit': return 'HIIT Circuit';
     case 'hiit-emom': return 'HIIT EMOM';
@@ -1052,6 +1212,10 @@ function buildWorkout(
   } else if (focus === 'hiit-circuit') {
     moves = slot.hiit!;
     main = [hiitCircuit(moves, phase, split.main, g)];
+  } else if (isHybrid(focus)) {
+    const h = slot.hybrid!;
+    moves = [...h.muscle, ...h.hiit, ...h.core];
+    main = hybridSections(focus, h, phase, split.main, g, ctx.floors);
   } else if (focus === 'functional') {
     const f = slot.functional!;
     moves = [...f.power, ...f.circuit, ...f.finisher];
@@ -1066,12 +1230,12 @@ function buildWorkout(
   }
   const weights = regionWeights(moves, isCardio ? mode : null);
   const rand = rng(hashSeed(`${ctx.seed}:${o.week}:${o.day}`));
-  const warmup = warmupSection(split.warmup, g, mode, weights, rand);
-  return {
-    sections: [warmup, ...main, cooldownSection(split.cooldown, g, weights, rand, warmup)],
-    moves,
-    mode,
-  };
+  const warmup = warmupSection(split.warmup, g, mode, weights, rand, ctx.recent);
+  const cooldown = cooldownSection(split.cooldown, g, weights, rand, warmup, ctx.recent);
+  // Workouts are built in calendar order, so this is "the last few days".
+  const names = [...warmup.exercises, ...cooldown.exercises].map((e: any) => String(e.name).replace(/ \((Right|Left)\)$/, ''));
+  ctx.recent = [...ctx.recent, names].slice(-RECENT_WORKOUTS);
+  return { sections: [warmup, ...main, cooldown], moves, mode };
 }
 
 // The moves for one day: `nth` is which occurrence of this focus it is in the
@@ -1090,6 +1254,7 @@ function slotFor(ctx: Ctx, f: Focus, nth: number, wi: number, n: number, minutes
   if (f === 'bw-circuit') return { strength: chooseStrength(ctx, 'strength-full', Math.max(main, 20), wi + nth, true).slice(0, 6) };
   if (f === 'hiit-circuit') return { hiit: hiitMoves(ctx, (last ? 0 : wi % 2) + nth) };
   if (f === 'functional') return { functional: functionalMoves(ctx, wi) };
+  if (isHybrid(f)) return { hybrid: hybridMoves(ctx, f, wi, n, main) };
   // Benchmark-style blocks: the benchmark movements (variant 0) in week 1 and
   // the retest week; two other sets alternate in the weeks between. The
   // second day of a type in a week is offset so it never matches the first.
@@ -1115,7 +1280,7 @@ function slotPicker(ctx: Ctx, minutes: number, n: number) {
 function makeCtx(inputs: PlanInputs, seed: number, gear: Gear, travel = false): Ctx {
   const lowImpact = (inputs.age ?? 0) >= 60;
   const base = { seed, gear, lowImpact, floors: !travel && !lowImpact, rand: rng(seed) };
-  return { ...base, order: buildOrder(base) };
+  return { ...base, order: buildOrder(base), recent: [] };
 }
 
 // "Bodyweight" as the only style means bodyweight training, whatever the
@@ -1134,7 +1299,7 @@ export function generatePlan(inputs: PlanInputs, seed: number, now = new Date())
   const n = phases.length;
   const slotOf = slotPicker(ctx, minutes, n);
   // Week 1's first benchmark-style day is retested in the last week.
-  const benchFocus = focusesForWeek(inputs.workoutTypes, 0, n).find(f => f.startsWith('wod'));
+  const benchFocus = focusesForWeek(inputs.workoutTypes, 0, n).find(f => f.startsWith('wod') || f === 'hybrid-legs');
 
   const weeks: PlanWeek[] = phases.map((phase, wi) => {
     const week = wi + 1;
@@ -1183,6 +1348,9 @@ const FOCUS_SUMMARY: Record<Focus, string> = {
   'strength-b': 'Hinge, pull and press, plus rotating accessories.',
   'functional': 'Fast power lifts, carries and balance, then a short finisher.',
   'cardio-vo2': 'Four-minute hard efforts with easy recoveries.',
+  'hybrid-legs': 'Legs, then a full-body HIIT block and a core circuit.',
+  'hybrid-push': 'Chest and arms, then a full-body HIIT block and a core circuit.',
+  'hybrid-pull': 'Back and shoulders, then a full-body HIIT block and a core circuit.',
 };
 
 // Travel workouts: one per focus in the user's weekly rotation, built for the
