@@ -19,6 +19,7 @@ export const DEFAULT_EQUIPMENT = [
   'Pull-Up Bar', 'TRX Straps', '50lb Sandbag', '25lb Weighted Vest',
   'Ruck Sack', 'Rowing Machine', 'Plyo Box', 'Kickboxing Bag',
   'Bosu Ball', 'Resistance Bands', 'Jump Rope', 'Bike Trainer',
+  'Running (outdoors)',
 ];
 
 export async function getProgramLength(): Promise<ProgramLength> {
