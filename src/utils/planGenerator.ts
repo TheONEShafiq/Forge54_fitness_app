@@ -16,6 +16,8 @@ export interface Gear {
   vest: boolean; bench: boolean; pullup: boolean; trx: boolean; bands: boolean;
   rope: boolean; rower: boolean; bike: boolean; treadmill: boolean; box: boolean;
   bag: boolean; ruck: boolean;
+  // Outdoor running: no machine, just shoes and a route.
+  run: boolean;
 }
 type GearFlag = Exclude<keyof Gear, 'db' | 'kb' | 'sandbag'>;
 
@@ -23,6 +25,7 @@ export function noGear(): Gear {
   return {
     db: [], kb: [], sandbag: [], vest: false, bench: false, pullup: false, trx: false, bands: false,
     rope: false, rower: false, bike: false, treadmill: false, box: false, bag: false, ruck: false,
+    run: false,
   };
 }
 
@@ -49,6 +52,8 @@ export function parseEquipment(items: string[]): Gear {
     else if (/row(ing|er)/.test(t)) g.rower = true;
     else if (/bike|cycle|spin/.test(t)) g.bike = true;
     else if (/treadmill/.test(t)) g.treadmill = true;
+    // After "treadmill": "Running (outdoors)", "Running shoes", "Jogging".
+    else if (/\brun(ning|s)?\b|\bjog/.test(t)) g.run = true;
     // Before "box": "kickboxing bag" is a bag, not a plyo box.
     else if (/punch|boxing|heavy bag/.test(t)) g.bag = true;
     else if (/\bbox\b|plyo|step/.test(t)) g.box = true;
@@ -208,10 +213,13 @@ const CATALOG: CatalogEx[] = [
 ];
 
 // Cardio machines in order of preference, with their steady and interval names.
+// Run comes before bike so runs and rows carry the distance work.
 const CARDIO_MODES: { needs: GearFlag | null; steady: string; hard: string; easy: string; label: string }[] = [
   { needs: 'rower', steady: 'Steady Row', hard: 'Row — Hard', easy: 'Easy Row', label: 'Row' },
-  { needs: 'bike', steady: 'Steady Bike', hard: 'Bike — Hard', easy: 'Easy Bike', label: 'Bike' },
   { needs: 'treadmill', steady: 'Steady Run', hard: 'Run — Hard', easy: 'Easy Run', label: 'Run' },
+  // Outdoors: same names and label as the treadmill, used when there isn't one.
+  { needs: 'run', steady: 'Steady Run', hard: 'Run — Hard', easy: 'Easy Run', label: 'Run' },
+  { needs: 'bike', steady: 'Steady Bike', hard: 'Bike — Hard', easy: 'Easy Bike', label: 'Bike' },
   { needs: 'ruck', steady: 'Ruck Walk', hard: 'Ruck — Fast', easy: 'Ruck Walk', label: 'Ruck' },
   { needs: 'rope', steady: 'Jump Rope Steady', hard: 'Jump Rope — Fast', easy: 'Jump Rope Easy', label: 'Jump Rope' },
   { needs: null, steady: 'Low-Impact Cardio Flow', hard: 'Fast Feet', easy: 'March in Place', label: 'Bodyweight' },
@@ -247,7 +255,9 @@ export interface PlanWeek {
 // 19: peak week keeps core, balance and one-arm overhead moves at load-week weight.
 // 20: hybrid style; warm-ups and cool-downs avoid the last few workouts' picks;
 // more core, arm and warm-up moves in the catalog.
-export const GENERATOR_VERSION = 20;
+// 21: outdoor running; cardio days rotate machines by day; run / row distance
+// repeats; cardio + weights HIIT blocks; short hybrid sessions fit.
+export const GENERATOR_VERSION = 21;
 
 export interface Plan {
   id: string;
@@ -462,7 +472,8 @@ function buildOrder(ctx: Omit<Ctx, 'order' | 'recent'>): Map<Pattern, CatalogEx[
   return order;
 }
 
-interface PickOpts { kind?: 'sets' | 'time'; noSides?: boolean; bodyweight?: boolean; heaviest?: boolean }
+// `loaded`: only moves that take an implement the user owns (not a vest).
+interface PickOpts { kind?: 'sets' | 'time'; noSides?: boolean; bodyweight?: boolean; heaviest?: boolean; loaded?: boolean }
 
 // A pattern, or a press restricted to one plane.
 type Slot = Pattern | 'push-h' | 'push-v';
@@ -477,7 +488,8 @@ function pick(ctx: Ctx, slot: Slot, used: Set<string>, variant = 0, o: PickOpts 
     (plane === null || e.plane === plane) &&
     (!o.kind || e.kind === o.kind) &&
     (!o.noSides || !e.sides) &&
-    (!o.bodyweight || (!e.load && !e.needs?.length)));
+    (!o.bodyweight || (!e.load && !e.needs?.length)) &&
+    (!o.loaded || (loadAvailable(e, ctx.gear) ?? 'vest') !== 'vest'));
   if (!options.length) return null;
   // 60+: later variants must not wander into the jumping moves sorted last.
   const calm = ctx.lowImpact ? options.filter(e => !e.impact) : options;
@@ -519,7 +531,7 @@ const IMPLEMENT_LABEL: Record<Exclude<Load, 'vest'>, string> = { db: 'DB', kb: '
 const NEED_LABEL: Record<GearFlag, string> = {
   vest: 'Weighted Vest', bench: 'Bench', pullup: 'Pull-Up Bar', trx: 'TRX', bands: 'Bands',
   rope: 'Jump Rope', rower: 'Rower', bike: 'Bike', treadmill: 'Treadmill', box: 'Plyo Box',
-  bag: 'Heavy Bag', ruck: 'Ruck',
+  bag: 'Heavy Bag', ruck: 'Ruck', run: 'Running',
 };
 
 // workouts.json shape. Unilateral moves become a (Right)/(Left) pair.
@@ -543,8 +555,9 @@ export function splitSession(minutes: number) {
 // Cardio machines the user can use, best first. Plans rotate through the first
 // few week to week, so a row day one week is a bike day the next.
 function cardioModes(g: Gear) {
-  const machines = CARDIO_MODES.filter(m => m.needs && g[m.needs]);
-  const main = machines.filter(m => m.needs === 'rower' || m.needs === 'bike' || m.needs === 'treadmill');
+  // A treadmill and outdoor running are one "Run" mode, not two turns.
+  const machines = CARDIO_MODES.filter(m => m.needs && g[m.needs] && !(m.needs === 'run' && g.treadmill));
+  const main = machines.filter(m => m.needs === 'rower' || m.needs === 'bike' || m.needs === 'treadmill' || m.needs === 'run');
   if (main.length) return main;
   return machines.length ? machines : [CARDIO_MODES[CARDIO_MODES.length - 1]];
 }
@@ -559,7 +572,7 @@ type Region =
   | 'quads' | 'hamstrings' | 'glutes' | 'hips' | 'adductors' | 'calves'
   | 'lowback' | 'spine' | 'chest' | 'shoulders' | 'lats' | 'upperback' | 'arms';
 
-interface MobilityEx { name: string; regions: Region[]; seconds: number; sides?: boolean; needs?: GearFlag[]; cue: string }
+interface MobilityEx { impact?: boolean; name: string; regions: Region[]; seconds: number; sides?: boolean; needs?: GearFlag[]; cue: string }
 
 // Primary region first.
 const PATTERN_REGIONS: Record<Pattern, Region[]> = {
@@ -610,7 +623,7 @@ const WARMUP_DRILLS: MobilityEx[] = [
   { name: 'Leg Cradle Walk', regions: ['glutes', 'hips'], seconds: 45, cue: 'Step, pull the shin up toward the chest, stand tall. Alternate legs.' },
   { name: 'Prisoner Squat', regions: ['quads', 'glutes', 'upperback'], seconds: 45, cue: 'Hands behind the head, elbows wide. Slow squat, chest up.' },
   { name: 'Lateral Band Walk', regions: ['glutes', 'hips'], seconds: 45, needs: ['bands'], cue: 'Band above the knees, half squat. Step sideways, toes forward. Switch direction halfway.' },
-  { name: 'Jumping Jacks', regions: ['calves', 'shoulders'], seconds: 45, cue: 'Light on the toes. Step them out if you want it quieter.' },
+  { name: 'Jumping Jacks', impact: true, regions: ['calves', 'shoulders'], seconds: 45, cue: 'Light on the toes. Step them out if you want it quieter.' },
   { name: 'Torso Twist + Reach', regions: ['spine', 'shoulders', 'lats'], seconds: 45, cue: 'Feet wide. Rotate side to side, reach up and over. Easy rhythm.' },
 ];
 
@@ -660,7 +673,7 @@ const mobilityCost = (m: MobilityEx) => m.seconds * (m.sides ? 2 : 1);
 // `recent` holds the picks of the last few workouts (newest last): a drill used
 // in the previous workout scores about half, one used three workouts ago
 // barely less than fresh, so neighbouring days don't open the same way.
-const RECENT_WORKOUTS = 3;
+const RECENT_WORKOUTS = 5;
 const recentPenalty = (name: string, recent: string[][]) =>
   recent.reduce((f, names, i) => names.includes(name) ? f * (0.35 + 0.65 * (recent.length - 1 - i) / RECENT_WORKOUTS) : f, 1);
 
@@ -695,9 +708,10 @@ function mobilityExercises(m: MobilityEx): any[] {
   return m.sides ? [make(`${m.name} (Right)`), make(`${m.name} (Left)`)] : [make(m.name)];
 }
 
-function warmupSection(minutes: number, g: Gear, mode: CardioMode, weights: Map<Region, number>, rand: () => number, recent: string[][] = []) {
+function warmupSection(minutes: number, g: Gear, mode: CardioMode, weights: Map<Region, number>, rand: () => number, recent: string[][] = [], lowImpact = false) {
   const count = minutes <= 3 ? 1 : minutes <= 5 ? 2 : 3;
-  const drills = pickMobility(WARMUP_DRILLS, weights, minutes * 60 - 60, count, g, rand, new Set(), recent);
+  const list = lowImpact ? WARMUP_DRILLS.filter(d => !d.impact) : WARMUP_DRILLS;
+  const drills = pickMobility(list, weights, minutes * 60 - 60, count, g, rand, new Set(), recent);
   const easySec = Math.max(60, minutes * 60 - drills.reduce((t, d) => t + mobilityCost(d), 0));
   return {
     name: 'Warm-Up', duration: minutes,
@@ -817,14 +831,14 @@ function hiitMoves(ctx: Ctx, variant: number): CatalogEx[] {
     .filter((e): e is CatalogEx => !!e);
 }
 
-function hiitCircuit(moves: CatalogEx[], phase: Phase, mainMin: number, g: Gear) {
+function hiitCircuit(moves: CatalogEx[], phase: Phase, mainMin: number, g: Gear, floors = false) {
   const [work, rest] = HIIT_WORK[phase];
   const n = mainMin < 15 ? 3 : mainMin < 25 ? 4 : moves.length;
   const list = moves.slice(0, n);
   const rounds = Math.max(2, Math.round((mainMin * 60 + 60) / (list.length * (work + rest) + 60)));
   const exercises = list.map(ex => ({
     name: ex.name, type: 'time', duration: work, sets: rounds,
-    weight: weightFor(ex, g, -1), rest, cue: ex.cue,
+    weight: weightFor(ex, g, -1, floors ? BLOCK_FLOOR : null), rest, cue: ex.cue,
   }));
   return {
     name: `HIIT ${work}/${rest}`, duration: mainMin, circuitRounds: rounds, restBetweenRounds: 60,
@@ -1012,7 +1026,41 @@ const INTERVALS: Record<Phase, [number, number]>[] = [
   { foundation: [30, 30], load: [120, 60], peak: [40, 20], deload: [30, 60] },
 ];
 
-function cardioSections(focus: Focus, mainMin: number, mode: CardioMode, phase: Phase, week: number): any[] {
+// Distance work for the modes that measure it (run, row): repeats on interval
+// days and the piece in a cardio + weights block. `pace` is a rough hard-effort
+// seconds per 100 m, used only to size rounds and time caps.
+interface DistanceSpec { repeat: [number, number]; mix: [number, number]; pace: number }
+const DISTANCE: Record<string, DistanceSpec> = {
+  Run: { repeat: [400, 800], mix: [200, 400], pace: 33 },
+  Row: { repeat: [500, 1000], mix: [250, 500], pace: 26 },
+};
+const distanceSec = (meters: number, d: DistanceSpec) => Math.round((meters / 100) * d.pace);
+
+// "6 × 400 m Repeats" as a For Time block, so the finish time is logged and
+// the next time's repeats have a number to beat. Short and long pieces
+// alternate every other time.
+function repeatSections(mainMin: number, mode: CardioMode, phase: Phase, long: boolean): any[] {
+  const d = DISTANCE[mode.label];
+  const meters = d.repeat[long ? 1 : 0];
+  const work = distanceSec(meters, d);
+  const recover = (long ? 120 : 90) + (phase === 'deload' ? 30 : 0);
+  const per = work + recover;
+  const fit = Math.floor((mainMin * 60) / (per * 1.15));
+  const rounds = Math.max(2, Math.min(10, fit - (phase === 'deload' ? 1 : 0)));
+  return [{
+    name: `${rounds} × ${meters} m Repeats`, forTime: true, rounds, timeCap: mainMin, restAfter: 60,
+    forTimeNote: `Each round: ${meters} m hard, then ${recover} seconds easy. Tap +1 ROUND after each. Keep every repeat about the same pace.`,
+    exercises: [
+      { name: mode.hard, type: 'distance', distance: meters, sets: 1, weight: 0, cue: 'Hard but even: the last one as fast as the first.' },
+      { name: mode.easy, type: 'time', duration: recover, sets: 1, weight: 0, cue: 'Easy. Get your breath back.' },
+    ],
+  }];
+}
+
+function cardioSections(focus: Focus, mainMin: number, mode: CardioMode, phase: Phase, week: number, distance = false): any[] {
+  if (focus === 'cardio-intervals' && distance && DISTANCE[mode.label]) {
+    return repeatSections(mainMin, mode, phase, Math.floor(week / 2) % 2 === 1);
+  }
   if (focus === 'cardio-steady') {
     const zone = phase === 'peak' ? 'Upper Zone 2 — you can talk, just.' : phase === 'deload' ? 'Easy — fully conversational.' : 'Zone 2 — conversational pace.';
     return [{
@@ -1048,18 +1096,25 @@ const isHybrid = (f: Focus): f is HybridFocus => f in HYBRID;
 // The HIIT block's format rotates by week and day, so no two hybrid days in a
 // week and no day two weeks running use the same one. The legs day opens week
 // 1 with the benchmark AMRAP and repeats it as the retest in the last week.
-type HiitFormat = 'amrap' | 'emom' | 'intervals' | 'fortime';
-const HIIT_FORMATS: HiitFormat[] = ['amrap', 'emom', 'intervals', 'fortime'];
+// 'mix' alternates a run / row / bike piece with two weighted moves.
+type HiitFormat = 'amrap' | 'emom' | 'intervals' | 'mix' | 'fortime';
+const HIIT_FORMATS: HiitFormat[] = ['amrap', 'emom', 'intervals', 'mix', 'fortime'];
+// Benchmark weeks: the legs day has the AMRAP, the other two pick from these.
+const NON_AMRAP: HiitFormat[] = HIIT_FORMATS.filter(f => f !== 'amrap');
 const HYBRID_INDEX: Record<HybridFocus, number> = { 'hybrid-legs': 0, 'hybrid-push': 1, 'hybrid-pull': 2 };
 
 interface HybridMoves { muscle: CatalogEx[]; hiit: CatalogEx[]; core: CatalogEx[]; format: HiitFormat; bench: boolean }
 
 // Minutes for each part of the main block. The HIIT block's rest-after minute
 // is counted against the muscle block.
+// Short sessions (about 20 minutes or less) can't fit four parts: they drop
+// the core circuit and run the muscle block as a superset.
+const HYBRID_SHORT = 14;
 export function hybridSplit(main: number) {
-  const core = Math.max(3, Math.min(6, Math.round(main * 0.2)));
+  const short = main < HYBRID_SHORT;
+  const core = short ? 0 : Math.max(3, Math.min(6, Math.round(main * 0.2)));
   const hiit = Math.max(4, Math.min(15, Math.round(main * 0.35)));
-  return { muscle: Math.max(4, main - core - hiit - 1), hiit, core };
+  return { muscle: Math.max(4, main - core - hiit - 1), hiit, core, short };
 }
 
 function hybridMoves(ctx: Ctx, f: HybridFocus, wi: number, n: number, main: number): HybridMoves {
@@ -1077,7 +1132,10 @@ function hybridMoves(ctx: Ctx, f: HybridFocus, wi: number, n: number, main: numb
     if (ex) muscle.push(ex);
   });
   const bench = f === 'hybrid-legs' && (wi === 0 || (n > 1 && wi === n - 1));
-  const format: HiitFormat = bench ? 'amrap' : HIIT_FORMATS[(wi + h + 1) % HIIT_FORMATS.length];
+  const benchWeek = wi === 0 || (n > 1 && wi === n - 1);
+  const format: HiitFormat = bench ? 'amrap'
+    : benchWeek ? NON_AMRAP[(wi + h) % NON_AMRAP.length]
+    : HIIT_FORMATS[(wi + h + 1) % HIIT_FORMATS.length];
   // Variant 0 is the benchmark set; other days and weeks walk through the rest.
   const v = bench ? 0 : 1 + wi * 3 + h;
   // Conditioning may be timed (rope, bag, sprints): far more choice than the
@@ -1085,10 +1143,12 @@ function hybridMoves(ctx: Ctx, f: HybridFocus, wi: number, n: number, main: numb
   const hiit = spec.hiit
     .map(p => p === 'conditioning'
       ? pick(ctx, p, used, v, { noSides: true })
-      : pick(ctx, p, used, v, { noSides: true, kind: 'sets' }) ?? pick(ctx, p, used, v, { noSides: true }))
+      // Cardio + weights wants real weights next to the run / row.
+      : (format === 'mix' ? pick(ctx, p, used, v, { noSides: true, kind: 'sets', loaded: true }) : null)
+        ?? pick(ctx, p, used, v, { noSides: true, kind: 'sets' }) ?? pick(ctx, p, used, v, { noSides: true }))
     .filter((e): e is CatalogEx => !!e);
   const core: CatalogEx[] = [];
-  const coreCount = split.core >= 5 ? 3 : 2;
+  const coreCount = split.short ? 0 : split.core >= 5 ? 3 : 2;
   for (let i = 0; i < coreCount; i++) {
     const ex = pick(ctx, 'core', used, wi * 3 + h + i);
     if (ex) core.push(ex);
@@ -1096,9 +1156,37 @@ function hybridMoves(ctx: Ctx, f: HybridFocus, wi: number, n: number, main: numb
   return { muscle, hiit, core, format, bench };
 }
 
-function hiitBlock(m: HybridMoves, minutes: number, phase: Phase, g: Gear, floors: boolean): any[] {
+// Cardio + weights: rounds for time of a run / row piece (or a timed bike or
+// bodyweight burst) followed by the block's two lifts, so the heart rate stays
+// up through the lifting.
+function mixBlock(m: HybridMoves, minutes: number, g: Gear, floors: boolean, mode: CardioMode): any[] {
+  const lifts = m.hiit.filter(e => e.pattern !== 'conditioning').slice(0, 2).map(ex => blockMovement(ex, g, floors));
+  const d = DISTANCE[mode.label];
+  const liftSec = lifts.reduce((t, l: any) => t + (l.type === 'time' ? l.duration : (l.reps ?? 10) * 3.5), 0);
+  const roundsFor = (pieceSec: number) => Math.round((minutes * 60 * 0.85) / (pieceSec + liftSec + 30));
+  // The longer piece only when it still leaves three rounds.
+  const meters = d ? (roundsFor(distanceSec(d.mix[1], d)) >= 3 ? d.mix[1] : d.mix[0]) : 0;
+  const piece = d
+    ? { name: mode.hard, type: 'distance', distance: meters, sets: 1, weight: 0, cue: 'Hard, but leave enough to lift well.' }
+    : { name: mode.hard, type: 'time', duration: 60, sets: 1, weight: 0, cue: 'Hard for the full minute.' };
+  const rounds = Math.max(2, Math.min(6, roundsFor(d ? distanceSec(meters, d) : 60)));
+  const what = d ? `${meters} m ${mode.label.toLowerCase()}` : `1 minute ${mode.label.toLowerCase()}`;
+  return [{
+    name: `HIIT — ${mode.label} + Weights, ${rounds} Rounds For Time`, forTime: true, rounds, timeCap: minutes, restAfter: 60,
+    forTimeNote: `${rounds} rounds as fast as you can, ${minutes}-minute cap: ${what}, then the weights. Tap +1 ROUND after each.`,
+    exercises: [piece, ...lifts],
+  }];
+}
+
+function hiitBlock(m: HybridMoves, minutes: number, phase: Phase, g: Gear, floors: boolean, mode: CardioMode): any[] {
+  // Too short for a piece plus two lifts: plain rounds for time instead.
+  if (m.format === 'mix' && minutes >= 8) return mixBlock(m, minutes, g, floors, mode);
+  // Interval circuits need at least two rounds of three moves (~7 minutes).
+  if (m.format === 'intervals' && minutes < 7) {
+    return wodSections('wod-emom', m.hiit, minutes, g, phase, floors).map(s => ({ ...s, name: `HIIT — ${s.name}` }));
+  }
   if (m.format === 'intervals') {
-    const s = hiitCircuit(m.hiit, phase, minutes, g);
+    const s = hiitCircuit(m.hiit, phase, minutes, g, floors);
     return [{ ...s, name: `HIIT — ${s.name.replace('HIIT ', '')} Intervals`, restAfter: 60 }];
   }
   const focus: Focus = m.format === 'amrap' ? 'wod-amrap' : m.format === 'emom' ? 'wod-emom' : 'wod-fortime';
@@ -1122,12 +1210,35 @@ function coreSection(moves: CatalogEx[], phase: Phase, minutes: number, g: Gear)
   return { name: 'Core', duration: minutes, circuitRounds: rounds, restBetweenRounds: 30, exercises };
 }
 
-function hybridSections(f: HybridFocus, m: HybridMoves, phase: Phase, main: number, g: Gear, floors: boolean): any[] {
+// Two moves back to back with short rests, for short hybrid sessions.
+function supersetSection(moves: CatalogEx[], phase: Phase, g: Gear, minutes: number, name: string) {
+  const d = DOSE[phase];
+  const list = moves.slice(0, 2);
+  const perRound = list.reduce((t, ex) => t + exSeconds(ex, 1, 20), 0) + 45;
+  const rounds = Math.max(2, Math.min(4, Math.floor((minutes * 60 + 45) / perRound) - (phase === 'deload' ? 1 : 0)));
+  const exercises = list.flatMap(ex => {
+    const hold = d.weightStep > 0 && noStepUp(ex);
+    const weight = weightFor(ex, g, hold ? 0 : d.weightStep);
+    return toExercises(ex, {
+      sets: rounds,
+      reps: ex.kind === 'sets' ? Math.max(4, (ex.reps ?? 10) + (weight > 0 ? (hold ? DOSE.load.repsDelta : d.repsDelta) : d.bwRepsDelta)) : undefined,
+      seconds: ex.kind === 'time' ? ex.seconds : undefined,
+      weight,
+      rest: phase === 'deload' ? 15 : 20,
+    });
+  });
+  return { name, duration: minutes, circuitRounds: rounds, restBetweenRounds: 45, exercises };
+}
+
+function hybridSections(f: HybridFocus, m: HybridMoves, phase: Phase, main: number, g: Gear, floors: boolean, mode: CardioMode): any[] {
   const split = hybridSplit(main);
-  const muscle = { ...strengthSection(m.muscle, phase, g, split.muscle), name: `Muscle Focus — ${HYBRID[f].label}` };
+  const name = `Muscle Focus — ${HYBRID[f].label}`;
+  const muscle = split.short
+    ? supersetSection(m.muscle, phase, g, split.muscle, name)
+    : { ...strengthSection(m.muscle, phase, g, split.muscle), name };
   return [
     muscle,
-    ...hiitBlock(m, split.hiit, phase, g, floors),
+    ...hiitBlock(m, split.hiit, phase, g, floors, mode),
     ...(m.core.length ? [coreSection(m.core, phase, split.core, g)] : []),
   ];
 }
@@ -1151,7 +1262,10 @@ function titleFor(focus: Focus, sections: any[], mode: CardioMode): string {
     case 'hiit-circuit': return 'HIIT Circuit';
     case 'hiit-emom': return 'HIIT EMOM';
     case 'cardio-steady': return `Steady Cardio — ${mode.label}`;
-    case 'cardio-intervals': return `Cardio Intervals — ${mode.label}`;
+    case 'cardio-intervals': {
+      const reps = sections.find(s => s.forTime && /Repeats$/.test(s.name));
+      return reps ? `${mode.label} Repeats — ${reps.name.replace(/ Repeats$/, '')}` : `Cardio Intervals — ${mode.label}`;
+    }
     default: return sections.find(s => s.amrap || s.emom || s.forTime)?.name ?? 'Conditioning';
   }
 }
@@ -1180,7 +1294,7 @@ function equipmentOf(sections: any[], movesUsed: CatalogEx[], g: Gear): string[]
     loads.push(`${range}lb ${IMPLEMENT_LABEL[l]}`);
   }
   for (const mode of CARDIO_MODES) {
-    if (mode.needs && sections.some(s => s.exercises.some((e: any) => e.name === mode.steady || e.name === mode.hard || e.name === mode.easy))) {
+    if (mode.needs && g[mode.needs] && !(mode.needs === 'run' && g.treadmill) && sections.some(s => s.exercises.some((e: any) => e.name === mode.steady || e.name === mode.hard || e.name === mode.easy))) {
       out.add(NEED_LABEL[mode.needs]);
     }
   }
@@ -1190,7 +1304,8 @@ function equipmentOf(sections: any[], movesUsed: CatalogEx[], g: Gear): string[]
 
 // `slot` holds this week's moves for the day; `week` and `day` rotate cardio
 // machines and seed the warm-up / cool-down choices.
-interface BuildOpts { phase: Phase; week: number; day: number }
+// `cardio` is this day's place among the week's cardio days (0, 1, ...).
+interface BuildOpts { phase: Phase; week: number; day: number; cardio?: number }
 
 function buildWorkout(
   ctx: Ctx, focus: Focus, minutes: number, slot: SlotMoves, o: BuildOpts,
@@ -1199,8 +1314,13 @@ function buildWorkout(
   const split = splitSession(minutes);
   const g = ctx.gear;
   const modes = cardioModes(g);
-  const mode = modes[(o.week + o.day) % modes.length];
   const isCardio = focus === 'cardio-steady' || focus === 'cardio-intervals' || focus === 'cardio-vo2';
+  // Cardio days rotate by day as well as week: a week's two cardio days use
+  // different machines, and each day moves on to the next one every week.
+  // Other days' mode only seeds the warm-up and the cardio + weights piece.
+  const mode = isCardio && o.cardio != null
+    ? modes[(o.week + o.cardio) % modes.length]
+    : modes[(o.week + o.day) % modes.length];
   let main: any[];
   let moves: CatalogEx[] = [];
   if (focus.startsWith('strength')) {
@@ -1215,7 +1335,7 @@ function buildWorkout(
   } else if (isHybrid(focus)) {
     const h = slot.hybrid!;
     moves = [...h.muscle, ...h.hiit, ...h.core];
-    main = hybridSections(focus, h, phase, split.main, g, ctx.floors);
+    main = hybridSections(focus, h, phase, split.main, g, ctx.floors, mode);
   } else if (focus === 'functional') {
     const f = slot.functional!;
     moves = [...f.power, ...f.circuit, ...f.finisher];
@@ -1223,14 +1343,16 @@ function buildWorkout(
   } else if (focus === 'cardio-vo2' && split.main >= 20) {
     main = vo2Sections(split.main, mode, phase);
   } else if (isCardio) {
-    main = cardioSections(focus === 'cardio-vo2' ? 'cardio-intervals' : focus, split.main, mode, phase, o.week);
+    // Interval days alternate time-based and distance repeats (run / row).
+    const distance = ((o.week + (o.cardio ?? o.day)) % 2) === 1;
+    main = cardioSections(focus === 'cardio-vo2' ? 'cardio-intervals' : focus, split.main, mode, phase, o.week, distance);
   } else {
     moves = slot.wod!;
     main = wodSections(focus, moves, split.main, g, phase, ctx.floors);
   }
   const weights = regionWeights(moves, isCardio ? mode : null);
   const rand = rng(hashSeed(`${ctx.seed}:${o.week}:${o.day}`));
-  const warmup = warmupSection(split.warmup, g, mode, weights, rand, ctx.recent);
+  const warmup = warmupSection(split.warmup, g, mode, weights, rand, ctx.recent, ctx.lowImpact);
   const cooldown = cooldownSection(split.cooldown, g, weights, rand, warmup, ctx.recent);
   // Workouts are built in calendar order, so this is "the last few days".
   const names = [...warmup.exercises, ...cooldown.exercises].map((e: any) => String(e.name).replace(/ \((Right|Left)\)$/, ''));
@@ -1305,13 +1427,14 @@ export function generatePlan(inputs: PlanInputs, seed: number, now = new Date())
     const week = wi + 1;
     const focuses = focusesForWeek(inputs.workoutTypes, wi, n);
     const nths = focuses.map((f, di) => focuses.slice(0, di).filter(x => x === f).length);
+    const cardioOf = focuses.map((_, di) => focuses.slice(0, di).filter(x => x.startsWith('cardio')).length);
     return {
       week,
       label: `Week ${week} — ${PHASE_LABEL[phase]}`,
       phase,
       progressionNote: PHASE_NOTE[phase],
       workouts: focuses.map((focus, di) => {
-        const { sections, moves, mode } = buildWorkout(ctx, focus, minutes, slotOf(focus, nths[di], wi), { phase, week: wi, day: di });
+        const { sections, moves, mode } = buildWorkout(ctx, focus, minutes, slotOf(focus, nths[di], wi), { phase, week: wi, day: di, cardio: cardioOf[di] });
         const bench = focus === benchFocus && nths[di] === 0 && (week === 1 || week === n);
         return {
           id: `${id}-w${week}d${di + 1}`,

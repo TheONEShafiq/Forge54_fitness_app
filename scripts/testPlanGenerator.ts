@@ -171,6 +171,24 @@ assert(arms.length > 0 && arms.every((e: any) => e.weight <= 25), 'hybrid: arm m
 const hyAnchors = ['hybrid-legs', 'hybrid-push', 'hybrid-pull'].map(f => strengthDays(hy, f).map((x: any) => x.sections.find((s: any) => /^Muscle/.test(s.name)).exercises[0].name));
 assert(hyAnchors.every(a => new Set(a).size === 1), 'hybrid: each muscle-focus day keeps its main lift all plan: ' + hyAnchors.map(a => a[0]).join(', '));
 
+// Running and cardio + weights (v21)
+assert(parseEquipment(['Running (outdoors)']).run && !parseEquipment(['Running (outdoors)']).treadmill, 'parses outdoor running');
+assert(parseEquipment(['Treadmill']).treadmill && !parseEquipment(['Treadmill']).run, 'a treadmill is not outdoor running');
+const runGear = parseEquipment([...HOME, 'Running (outdoors)']);
+const rn = generatePlan({ ...base, workoutTypes: ['hybrid'], programLengthWeeks: 4, gear: runGear }, 42);
+const modeOf = (t: string) => /Run/.test(t) ? 'Run' : /Row/.test(t) ? 'Row' : /Bike/.test(t) ? 'Bike' : t;
+assert(rn.weeks.slice(0, 3).every((w: any) => new Set(w.workouts.filter((x: any) => x.type === 'cardio').map((x: any) => modeOf(x.title))).size === 2), 'running: a week\'s two cardio days use different machines');
+const rnCardio = rn.weeks.flatMap((w: any) => w.workouts.filter((x: any) => x.type === 'cardio').map((x: any) => modeOf(x.title)));
+assert(['Run', 'Row', 'Bike'].every(m => rnCardio.includes(m)), 'running: run, row and bike all appear: ' + rnCardio.join(' / '));
+const repeats = rn.weeks.flatMap((w: any) => w.workouts.flatMap((x: any) => x.sections.filter((s: any) => /× \d+ m Repeats$/.test(s.name))));
+assert(repeats.length >= 2 && repeats.every((s: any) => s.forTime && s.rounds >= 2 && s.exercises[0].distance > 0), 'running: distance repeats are For Time blocks');
+const mixes = rn.weeks.flatMap((w: any) => w.workouts.flatMap((x: any) => x.sections.filter((s: any) => /\+ Weights/.test(s.name))));
+assert(mixes.length >= 3 && mixes.every((s: any) => s.forTime && s.exercises.length === 3 && s.exercises.slice(1).every((e: any) => e.weight > 0)), 'running: cardio + weights blocks pair the piece with two weighted moves');
+assert(mixes.some((s: any) => s.exercises[0].distance > 0), 'running: some cardio + weights pieces are distances');
+assert(rn.weeks.some((w: any) => w.workouts.some((x: any) => x.sections.some((s: any) => s.exercises.some((e: any) => e.type === 'time' && /^(Steady|Easy) Run$/.test(e.name))))), 'running: steady runs are timed');
+assert(!JSON.stringify(rn).includes('"Treadmill"'), 'running: no treadmill in the equipment list without one');
+assert(!JSON.stringify(hy).match(/Steady Run|Run — Hard|Easy Run/), 'no running without a treadmill or running listed');
+
 // Warm-ups (v20): back-to-back workouts don't open with the same drills
 for (const types of [['mixed'], ['hybrid'], ['strength']] as any[]) {
   const pl = generatePlan({ ...base, workoutTypes: types, programLengthWeeks: 4 }, 42);

@@ -60,7 +60,8 @@ function blockCfg(ex: any): BlockConfig {
   return { kind: ex.blockKind, totalSec: ex.totalSec ?? null, intervalSec: ex.intervalSec || 60 };
 }
 function blockKeyOf(ex: any): string {
-  return blockKey(ex.blockKind, (ex.movements || []).map((m: any) => m.name));
+  // Distance pieces key by distance too: 400 m repeats aren't 800 m repeats.
+  return blockKey(ex.blockKind, (ex.movements || []).map((m: any) => m.distance > 0 ? `${m.name} ${m.distance} m` : m.name));
 }
 type BlockStatus = 'idle' | 'running' | 'paused' | 'finished';
 

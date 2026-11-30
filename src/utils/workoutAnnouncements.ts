@@ -149,7 +149,13 @@ export function movementName(ex: any): string {
   return (ex.name || '').replace(EMOM_PREFIX, '');
 }
 
+// Run / row pieces in generated blocks carry `distance` in metres.
+export function distanceLabel(m: number): string {
+  return m >= 1000 && m % 100 === 0 ? `${m / 1000} km` : `${m} m`;
+}
+
 export function movementSummary(ex: any): string {
+  if (ex.distance > 0) return distanceLabel(ex.distance);
   const sideNote = ex.sides ? ' each side' : '';
   if (ex.type === 'time') {
     const d = ex.duration || 0;
@@ -199,7 +205,7 @@ function buildBlock(s: any, exercises: any[], fallbackRest: number): any | null 
 
 // Spoken at the top of each EMOM minute.
 export function emomMinuteText(minute: number, of: number, ex: any): string {
-  const reps = ex.type === 'time' ? '' : ` ${ex.reps} reps.`;
+  const reps = ex.distance > 0 ? ` ${ex.distance} meters.` : ex.type === 'time' ? '' : ` ${ex.reps} reps.`;
   return `Minute ${minute} of ${of}. ${ex.name}.${reps}`;
 }
 
