@@ -93,7 +93,7 @@ export async function setAutoStart(enabled: boolean): Promise<void> {
 // Captured once (first-launch screen, editable in Settings). Program generation
 // (#5, v12) reads it together with equipment and program length.
 export type Gender = 'male' | 'female' | 'other' | 'unspecified';
-export type WorkoutType = 'crossfit' | 'hiit' | 'strength' | 'cardio' | 'mixed' | 'bodyweight';
+export type WorkoutType = 'crossfit' | 'hiit' | 'strength' | 'cardio' | 'mixed' | 'bodyweight' | 'hybrid';
 
 export interface Profile {
   age: number;
@@ -121,6 +121,7 @@ export const WORKOUT_TYPE_OPTIONS: { value: WorkoutType; label: string }[] = [
   { value: 'cardio', label: 'Pure cardio' },
   { value: 'mixed', label: 'Mixed' },
   { value: 'bodyweight', label: 'Bodyweight' },
+  { value: 'hybrid', label: 'Hybrid — strength + HIIT + core' },
 ];
 
 

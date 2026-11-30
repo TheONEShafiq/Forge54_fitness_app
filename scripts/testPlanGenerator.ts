@@ -69,7 +69,7 @@ assert(cardioPlan.weeks[0].workouts.every((w: any) => w.type === 'cardio'), 'car
 
 // Session length is respected
 for (const minutes of [15, 20, 35, 50, 75]) {
-  for (const types of [['strength'], ['hiit'], ['crossfit'], ['cardio'], ['mixed'], ['bodyweight']] as any[]) {
+  for (const types of [['strength'], ['hiit'], ['crossfit'], ['cardio'], ['mixed'], ['bodyweight'], ['hybrid']] as any[]) {
     const pl = generatePlan({ ...base, sessionMinutes: minutes, workoutTypes: types }, 11);
     const est = pl.weeks.filter(w => w.phase !== 'deload').flatMap(w => w.workouts.map(estimateMinutes));
     const worst = est.reduce((m, e) => Math.max(m, Math.abs(e - minutes) / minutes), 0);
@@ -148,6 +148,37 @@ assert(squatAnchor.weight === 50, `anchor lift uses the heaviest implement (${sq
 const overheadDays = mx.weeks.map((w: any) => w.workouts.filter((x: any) => mainEx(x).some((e: any) => /Shoulder Press|Overhead Press|Pike Push-Up|Push Press|Thruster|Snatch/.test(e.name))).length);
 assert(overheadDays.every((n: number) => n <= 3), 'overhead pressing on at most 3 days a week: ' + overheadDays.join());
 assert(weekFocuses(['mixed']).join() === 'strength-lower,wod-emom,cardio-intervals,strength-upper,wod-amrap', 'mixed travel rotation unchanged');
+
+// Hybrid (v20): warm-up → muscle focus → HIIT → core → cool-down, three days a week
+const hy = generatePlan({ ...base, workoutTypes: ['hybrid'], programLengthWeeks: 4 }, 42);
+const hyDays = (w: any) => w.workouts.filter((x: any) => String(x.focus).startsWith('hybrid'));
+assert(hy.weeks.every((w: any) => hyDays(w).length === 3), 'hybrid: three hybrid days every week');
+const order = (wo: any) => wo.sections.map((s: any) => /warm/i.test(s.name) ? 'W' : /cool/i.test(s.name) ? 'C' : /^Muscle Focus/.test(s.name) ? 'M' : /^HIIT/.test(s.name) ? 'H' : s.name === 'Core' ? 'K' : '?').join('');
+assert(hy.weeks.every((w: any) => hyDays(w).every((x: any) => order(x) === 'WMHKC')), 'hybrid: sections run warm-up, muscle, HIIT, core, cool-down');
+assert(hy.weeks.every((w: any) => w.workouts.every((x: any, i: number, xs: any[]) => i === 0 || !(String(x.focus).startsWith('hybrid') && String(xs[i - 1].focus).startsWith('hybrid')))), 'hybrid: hybrid days are never back to back');
+assert(hy.weeks.every((w: any) => w.workouts.filter((x: any) => x.type === 'cardio').length === 2), 'hybrid: two cardio days a week');
+const labels = new Set(hy.weeks[0].workouts.flatMap((x: any) => x.sections.map((s: any) => s.name)).filter((n: string) => /^Muscle Focus/.test(n)));
+assert(['Legs', 'Chest & Arms', 'Back & Shoulders'].every(l => labels.has(`Muscle Focus — ${l}`)), 'hybrid: legs, chest & arms, back & shoulders each week');
+const fmt = (wo: any) => wo.sections.find((s: any) => /^HIIT/.test(s.name)).name.replace(/\d+/g, '#');
+assert(hy.weeks.every((w: any) => new Set(hyDays(w).map(fmt)).size === 3), 'hybrid: three different HIIT formats each week');
+assert(hy.weeks.slice(1).every((w: any, i: number) => hyDays(w).every((x: any, k: number) => fmt(x) !== fmt(hyDays(hy.weeks[i])[k]))), 'hybrid: a day never repeats last week\'s HIIT format');
+const hyBench = hy.weeks.flatMap((w: any) => w.workouts.filter((x: any) => x.benchmarkWorkout));
+assert(hyBench.length === 2 && blockNames(hyBench[0]) === blockNames(hyBench[1]), 'hybrid: legs-day AMRAP benchmark in week 1, same retest in week 4');
+const coreSets = hy.weeks.map((w: any) => hyDays(w).map((x: any) => x.sections.find((s: any) => s.name === 'Core').exercises.map((e: any) => e.name).join()).join('|'));
+assert(new Set(coreSets).size === 4, 'hybrid: core circuits change every week');
+const arms = allEx(hy).filter((e: any) => /Curl|Triceps|Skull|Lateral Raise/.test(e.name));
+assert(arms.length > 0 && arms.every((e: any) => e.weight <= 25), 'hybrid: arm moves stay on dumbbells (no 35–50 lb bells) ' + [...new Set(arms.map((e: any) => `${e.name} @ ${e.weight}`))].join());
+const hyAnchors = ['hybrid-legs', 'hybrid-push', 'hybrid-pull'].map(f => strengthDays(hy, f).map((x: any) => x.sections.find((s: any) => /^Muscle/.test(s.name)).exercises[0].name));
+assert(hyAnchors.every(a => new Set(a).size === 1), 'hybrid: each muscle-focus day keeps its main lift all plan: ' + hyAnchors.map(a => a[0]).join(', '));
+
+// Warm-ups (v20): back-to-back workouts don't open with the same drills
+for (const types of [['mixed'], ['hybrid'], ['strength']] as any[]) {
+  const pl = generatePlan({ ...base, workoutTypes: types, programLengthWeeks: 4 }, 42);
+  const drills = pl.weeks.flatMap((w: any) => w.workouts.map((x: any) => new Set(x.sections[0].exercises.slice(1).map((e: any) => e.name.replace(/ \((Right|Left)\)$/, '')))));
+  const shared = drills.slice(1).map((d: Set<string>, i: number) => [...d].filter(n => drills[i].has(n)).length);
+  assert(shared.every(n => n <= 1), `${types}: consecutive warm-ups share at most one drill (${shared.join('')})`);
+  assert(new Set(drills.map((d: Set<string>) => [...d].join())).size >= drills.length - 2, `${types}: warm-ups are nearly all different`);
+}
 
 // Power and block weights (v18): a light dumbbell rack (5–25 lb) still gives
 // working loads, not 5–8 lb presses and squats.
